@@ -13,6 +13,14 @@
 - bash 正则的字符区间 (如 `[!-~]`) 按 locale 排序规则解释: glibc + `en_US.UTF-8` 下会把 `*` 等符号判为区间外 (真实服务器踩过, 密码 `QPZM2745*1` 被误拒); 校验函数内必须 `local LC_ALL=C` 再 `[[ =~ ]]`。dind/alpine (musl 按字节序) 与 `C.UTF-8` 复现不了, 验证此类改动要用 glibc 容器: `docker run --rm ubuntu:24.04` 内 `apt-get install locales && locale-gen en_US.UTF-8`, 以 `LC_ALL=en_US.UTF-8` 跑。
 - dind 的 `/tmp` 是 tmpfs: `docker cp` 到 `/tmp` 显示成功但容器内看不到 (写进了被挂载遮蔽的底层), 测试脚本要拷到 `/root`; dind 内 apk 走 dl-cdn 可能卡死, 换 `mirrors.aliyun.com` 源。
 
+## dufs 鉴权与部署硬约束 (实测踩过)
+
+- **dufs 不允许重复的匿名规则**: `-a @/img:ro -a @/updates:ro` 会让容器 crash-loop 报 `Invalid auth, no duplicate anonymous rules`; 必须合并成一条 `-a '@/updates:ro,/img:ro'`。账号规则可以重复 (同一账号多条 `-a` 合法)。`run_dufs` 已按此合并并对路径去重。
+- **脚本之外的鉴权规则要继承**: 服务器上容器可能被手工加过规则 (如 App 分发 `uploader:<token>@/updates:rw` + `@/updates:ro`), 重装/update 从运行中容器 harvest 后存 `/etc/webdav/auth-rules.txt` (600), 之后以该文件为准。改这些规则就是改该文件再重跑安装。测试继承路径时要先手工造一个带额外规则的容器, 只测全新安装覆盖不到。
+- **多域名 Caddyfile**: 每个站点地址都要各自带端口、逗号后必须有空格 —— `a.com:443, b.com:443, c.com:443 { }`; 写成 `a.com, b.com,c.com:443` 会被 `caddy validate` 拒 (`Site addresses cannot contain a comma`)。
+- **阿里云大陆 ECS 只认已备案域名**: 未备案域名 (如 `afreto.top`) CNAME 到阿里云 ECS 后, 境外访问返回 `403` + `Server: Beaver` + 页面标题 `Non-compliance ICP Filing`, HTTPS 直接握手失败; **换非标端口一样被拦** (实测 22300 也 403)。本机经 Clash 访问有时能通 (出口在大陆), 不能据此判定可用 —— 必须从境外机器 (如 `bwg.afreto.top`) 对照已备案域名一起测。
+- 图床模式的权限验收矩阵 (匿名/带密码各测一遍): 公开目录文件 200 / 匿名 PUT 401 / 公开目录外 401 / 已有匿名分发目录仍 200。匿名 `PROPFIND /` 会列出根目录所有条目名字 (仅名字, 内容仍 401), dufs 无开关可关。
+
 ## 验证命令 (本机 macOS 可跑)
 
 ```bash
